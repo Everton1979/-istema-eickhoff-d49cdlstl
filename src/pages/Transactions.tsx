@@ -135,7 +135,7 @@ export function Transactions() {
           )
           break
         case 'CORTESIA':
-          list = list.filter((tx) => (tx.tags ?? '').toLowerCase().includes('cortesia'))
+          list = list.filter((tx) => tx.type === 'CORTESIA')
           break
         case 'PARTNER_WITHDRAWAL':
           list = list.filter((tx) => tx.type === 'PARTNER_WITHDRAWAL')
