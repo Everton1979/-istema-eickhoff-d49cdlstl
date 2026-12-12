@@ -3,13 +3,6 @@ import { Pencil, Plus, Trash2, TrendingDown, TrendingUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   Table,
   TableBody,
   TableCell,
@@ -25,7 +18,8 @@ import { DeleteTransactionDialog } from '@/components/transactions/DeleteTransac
 import { TransactionForm } from '@/components/transactions/TransactionForm'
 import { useAuth } from '@/hooks/use-auth'
 import { Input } from '@/components/ui/input'
-import { getMonthDayOptions } from '@/lib/calendar'
+import { getFirstWeekdayOffset, getMonthDayOptions } from '@/lib/calendar'
+import { FilterGridPopover } from '@/components/transactions/FilterGridPopover'
 import { Transaction } from '@/types/finance'
 
 // Valor local à página: seleção "TODOS OS MESES" NÃO é gravada nos filtros globais
@@ -242,65 +236,48 @@ export function Transactions() {
         </CardHeader>
         <CardContent className="space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 uppercase">Mês</label>
-              <Select
-                value={selectedMonth}
-                onValueChange={(v) => {
-                  setSelectedMonth(v)
-                  setDay('')
-                }}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Mês" />
-                </SelectTrigger>
-                <SelectContent>
-                  {months.map((m) => (
-                    <SelectItem key={m.value} value={m.value}>
-                      {m.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium text-slate-600 uppercase">Ano</label>
-              <Select value={selectedYear} onValueChange={(v) => setSelectedYear(v)}>
-                <SelectTrigger className="w-full">
-                  <SelectValue placeholder="Ano" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={ALL_YEARS}>TODOS OS ANOS</SelectItem>
-                  {years.map((y) => (
-                    <SelectItem key={y} value={y}>
-                      {y}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+            <FilterGridPopover
+              id="filtro-mes"
+              label="Mês"
+              displayValue={months.find((m) => m.value === selectedMonth)?.label ?? ''}
+              value={selectedMonth}
+              allOption={months[0]}
+              options={months.slice(1)}
+              mode="grid"
+              columns={3}
+              onChange={(v) => {
+                setSelectedMonth(v)
+                setDay('')
+              }}
+            />
+            <FilterGridPopover
+              id="filtro-ano"
+              label="Ano"
+              displayValue={allYearsActive ? 'TODOS OS ANOS' : selectedYear}
+              value={selectedYear}
+              allOption={{ value: ALL_YEARS, label: 'TODOS OS ANOS' }}
+              options={years.map((y) => ({ value: y, label: y }))}
+              mode="grid"
+              columns={4}
+              onChange={(v) => setSelectedYear(v)}
+            />
             {!allMonthsActive && (
-              <div className="space-y-1">
-                <label className="text-xs font-medium text-slate-600 uppercase">Dia</label>
-                <Select
-                  value={day || ALL_DAYS}
-                  onValueChange={(v) => setDay(v === ALL_DAYS ? '' : v)}
-                >
-                  <SelectTrigger className="w-full">
-                    <SelectValue placeholder="TODOS OS DIAS" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={ALL_DAYS}>TODOS OS DIAS</SelectItem>
-                    {getMonthDayOptions(Number(selectedMonth), Number(dayReferenceYear)).map(
-                      (d) => (
-                        <SelectItem key={d} value={String(d).padStart(2, '0')}>
-                          {String(d).padStart(2, '0')}
-                        </SelectItem>
-                      ),
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
+              <FilterGridPopover
+                id="filtro-dia"
+                label="Dia"
+                displayValue={day || 'TODOS OS DIAS'}
+                value={day || ALL_DAYS}
+                allOption={{ value: ALL_DAYS, label: 'TODOS OS DIAS' }}
+                options={getMonthDayOptions(Number(selectedMonth), Number(dayReferenceYear)).map(
+                  (d) => ({ value: String(d).padStart(2, '0'), label: String(d).padStart(2, '0') }),
+                )}
+                mode="calendar"
+                calendarOffset={getFirstWeekdayOffset(
+                  Number(selectedMonth),
+                  Number(dayReferenceYear),
+                )}
+                onChange={(v) => setDay(v === ALL_DAYS ? '' : v)}
+              />
             )}
             <div className="space-y-1">
               <label className="text-xs font-medium text-slate-600 uppercase">Descrição</label>
