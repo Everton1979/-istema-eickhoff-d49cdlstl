@@ -131,7 +131,7 @@ export function FilterGridPopover({
               })}
             </div>
           ) : (
-            <div className={cn('grid gap-1', columns === 4 ? 'grid-cols-4' : 'grid-cols-3')}>
+            <div className={cn('grid w-full gap-1', columns === 4 ? 'grid-cols-4' : 'grid-cols-3')}>
               {options.map((o) => {
                 const active = value === o.value
                 return (
@@ -140,7 +140,8 @@ export function FilterGridPopover({
                     type="button"
                     aria-pressed={active}
                     onClick={() => select(o.value)}
-                    className={optionClass(active)}
+                    // w-full garante células uniformes (largura da coluna), como no calendário.
+                    className={cn(optionClass(active), 'w-full min-w-0')}
                   >
                     {o.label}
                   </button>

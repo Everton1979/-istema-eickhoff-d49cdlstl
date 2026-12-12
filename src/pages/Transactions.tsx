@@ -74,7 +74,10 @@ export function Transactions() {
   const years = useMemo(() => {
     const set = new Set<string>()
     transactions.forEach((tx) => {
-      if (tx?.date) set.add(tx.date.split('T')[0].split('-')[0])
+      const year = tx?.date?.split('T')[0].split('-')[0]
+      // Ignora datas malformadas (ex.: ano "0027"): só aceita anos plausíveis.
+      const yearNum = Number(year)
+      if (year && yearNum >= 2000 && yearNum <= 2100) set.add(year)
     })
     if (set.size === 0) set.add(currentYear)
     return Array.from(set).sort((a, b) => b.localeCompare(a))
@@ -258,7 +261,7 @@ export function Transactions() {
               allOption={{ value: ALL_YEARS, label: 'TODOS OS ANOS' }}
               options={years.map((y) => ({ value: y, label: y }))}
               mode="grid"
-              columns={4}
+              columns={3}
               onChange={(v) => setSelectedYear(v)}
             />
             {!allMonthsActive && (
