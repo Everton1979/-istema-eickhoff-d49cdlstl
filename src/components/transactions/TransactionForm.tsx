@@ -537,6 +537,19 @@ export function TransactionForm({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))
   }, [transactions, type])
 
+  // Histórico de Destinatário/Motivo para CORTESIA, PARTNER_WITHDRAWAL e INVESTIMENTO:
+  // sugere valores já lançados anteriormente daquele mesmo tipo (somente sugestão — permite digitar valores novos)
+  const recipientReasonHistory = useMemo(() => {
+    if (type !== 'CORTESIA' && type !== 'PARTNER_WITHDRAWAL' && type !== 'INVESTIMENTO') return []
+    const set = new Set<string>()
+    for (const tx of transactions) {
+      if (tx.type === type && tx.description && tx.description.trim().length >= 2) {
+        set.add(tx.description.trim().toUpperCase())
+      }
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'pt-BR'))
+  }, [transactions, type])
+
   // Função disparada ao alterar a descrição (pela digitação ou ao selecionar sugestão do histórico)
   const handleDescriptionChange = (newVal: string) => {
     const upperVal = newVal.toUpperCase()
@@ -1109,7 +1122,13 @@ export function TransactionForm({
                 <FormControl>
                   <>
                     <Input
-                      list={type === 'EXPENSE' ? 'expense-descriptions-list' : undefined}
+                      list={
+                        type === 'EXPENSE'
+                          ? 'expense-descriptions-list'
+                          : recipientReasonHistory.length > 0
+                            ? 'recipient-reason-history-list'
+                            : undefined
+                      }
                       placeholder={
                         type === 'CORTESIA' || type === 'PARTNER_WITHDRAWAL'
                           ? 'EX: DR. JOÃO SILVA / AMOSTRA OU JOÃO (SÓCIO)'
@@ -1135,6 +1154,16 @@ export function TransactionForm({
                         ))}
                       </datalist>
                     )}
+                    {(type === 'CORTESIA' ||
+                      type === 'PARTNER_WITHDRAWAL' ||
+                      type === 'INVESTIMENTO') &&
+                      recipientReasonHistory.length > 0 && (
+                        <datalist id="recipient-reason-history-list">
+                          {recipientReasonHistory.map((item) => (
+                            <option key={item} value={item} />
+                          ))}
+                        </datalist>
+                      )}
                   </>
                 </FormControl>
                 <FormMessage />
