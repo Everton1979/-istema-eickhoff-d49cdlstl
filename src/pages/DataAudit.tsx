@@ -24,16 +24,21 @@ type GroupedData = {
 import { useAuth } from '@/hooks/use-auth'
 import { useFinanceStore } from '@/stores/financeStore'
 
+// Limite de linhas por consulta: evita buscar toda a tabela de uma vez.
+const MAX_ROWS = 1000
+
 export default function DataAudit() {
   const { user } = useAuth()
   const { isDemoMode } = useFinanceStore()
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [data, setData] = useState<GroupedData[]>([])
+  const [truncated, setTruncated] = useState(false)
 
   const fetchData = async () => {
     if (!user && isDemoMode) {
       setData([])
+      setTruncated(false)
       setLoading(false)
       return
     }
@@ -41,20 +46,9 @@ export default function DataAudit() {
       setLoading(true)
       setError(null)
 
-      const { data: profileData, error: profileError } = await supabase
-        .from('profiles')
-        .select('id')
-        .ilike('email', 'marcelaourique@yahoo.com.br')
-        .single()
-
-      if (profileError) {
-        if (profileError.code === 'PGRST116') {
-          throw new Error('Usuário marcelaourique@yahoo.com.br não encontrado.')
-        }
-        throw profileError
+      if (!user) {
+        throw new Error('Sessão não encontrada. Faça login novamente.')
       }
-
-      const targetUserId = profileData.id
 
       const d1Start = new Date('2026-04-01T00:00:00-03:00').toISOString()
       const d1End = new Date('2026-04-12T23:59:59.999-03:00').toISOString()
@@ -64,10 +58,14 @@ export default function DataAudit() {
       const { data: txData, error: txError } = await supabase
         .from('transactions')
         .select('user_id, project_id, amount')
-        .eq('user_id', targetUserId)
+        .eq('user_id', user.id)
         .or(`and(date.gte.${d1Start},date.lte.${d1End}),and(date.gte.${d2Start},date.lte.${d2End})`)
+        .order('date', { ascending: false })
+        .range(0, MAX_ROWS - 1)
 
       if (txError) throw txError
+
+      setTruncated((txData || []).length >= MAX_ROWS)
 
       const groups: Record<string, GroupedData> = {}
 
@@ -120,8 +118,8 @@ export default function DataAudit() {
         <div>
           <h1 className="text-3xl font-bold tracking-tight text-slate-900">Auditoria de Dados</h1>
           <p className="text-muted-foreground mt-2">
-            Diagnóstico de lançamentos de marcelaourique@yahoo.com.br (01 a 12 de Abril, 01 a 30 de
-            Junho de 2026)
+            Diagnóstico de lançamentos do usuário logado (01 a 12 de Abril, 01 a 30 de Junho de
+            2026)
           </p>
         </div>
         <div>
@@ -187,43 +185,50 @@ export default function DataAudit() {
                   Nenhum registro encontrado para estes períodos.
                 </div>
               ) : (
-                <div className="rounded-md border overflow-x-auto">
-                  <Table>
-                    <TableHeader className="bg-blue-50">
-                      <TableRow>
-                        <TableHead>User ID</TableHead>
-                        <TableHead>Project ID</TableHead>
-                        <TableHead className="text-right">Total Lançamentos</TableHead>
-                        <TableHead className="text-right">Receitas</TableHead>
-                        <TableHead className="text-right">Despesas</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {data.map((row) => (
-                        <TableRow
-                          key={`${row.user_id}_${row.project_id}`}
-                          className="hover:bg-slate-50"
-                        >
-                          <TableCell className="font-bold font-mono text-xs text-slate-700">
-                            {row.user_id}
-                          </TableCell>
-                          <TableCell className="font-bold font-mono text-xs text-slate-600">
-                            {row.project_id}
-                          </TableCell>
-                          <TableCell className="text-right font-bold">
-                            {row.total_lancamentos}
-                          </TableCell>
-                          <TableCell className="text-right text-black font-bold">
-                            {formatCurrency(row.receitas_total)}
-                          </TableCell>
-                          <TableCell className="text-right text-black font-bold">
-                            {formatCurrency(row.despesas_total)}
-                          </TableCell>
+                <>
+                  {truncated && (
+                    <p className="text-sm text-amber-700 mb-3">
+                      Exibindo somente os primeiros {MAX_ROWS} lançamentos do período.
+                    </p>
+                  )}
+                  <div className="rounded-md border overflow-x-auto">
+                    <Table>
+                      <TableHeader className="bg-blue-50">
+                        <TableRow>
+                          <TableHead>User ID</TableHead>
+                          <TableHead>Project ID</TableHead>
+                          <TableHead className="text-right">Total Lançamentos</TableHead>
+                          <TableHead className="text-right">Receitas</TableHead>
+                          <TableHead className="text-right">Despesas</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                      </TableHeader>
+                      <TableBody>
+                        {data.map((row) => (
+                          <TableRow
+                            key={`${row.user_id}_${row.project_id}`}
+                            className="hover:bg-slate-50"
+                          >
+                            <TableCell className="font-bold font-mono text-xs text-slate-700">
+                              {row.user_id}
+                            </TableCell>
+                            <TableCell className="font-bold font-mono text-xs text-slate-600">
+                              {row.project_id}
+                            </TableCell>
+                            <TableCell className="text-right font-bold">
+                              {row.total_lancamentos}
+                            </TableCell>
+                            <TableCell className="text-right text-black font-bold">
+                              {formatCurrency(row.receitas_total)}
+                            </TableCell>
+                            <TableCell className="text-right text-black font-bold">
+                              {formatCurrency(row.despesas_total)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>
