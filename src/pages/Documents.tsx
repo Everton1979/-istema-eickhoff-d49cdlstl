@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from 'sonner'
-import { ChevronRight, FileText, Home, Upload } from 'lucide-react'
+import { ChevronRight, FileText, FolderUp, Home, Upload } from 'lucide-react'
 import { useAuth } from '@/hooks/use-auth'
 import { useDocuments } from '@/hooks/use-documents'
 import { FolderList, FolderListHeader } from '@/components/documents/FolderList'
@@ -13,6 +13,10 @@ import { NameDialog } from '@/components/documents/NameDialog'
 import { MoveDocumentDialog } from '@/components/documents/MoveDocumentDialog'
 import { MoveFolderDialog } from '@/components/documents/MoveFolderDialog'
 import { DeleteConfirmDialog } from '@/components/documents/DeleteConfirmDialog'
+import { FolderConflictDialog } from '@/components/documents/FolderConflictDialog'
+import { FOLDER_UPLOAD_CANCELLED, useFolderUpload } from '@/hooks/use-folder-upload'
+import type { FolderUploadReport } from '@/hooks/use-folder-upload'
+import { scanDroppedItems, scanDirectoryInput, type ScannedTree } from '@/lib/document-tree'
 import {
   DOCUMENT_ACCEPT,
   countFolderContents,
@@ -58,6 +62,14 @@ export default function Documents() {
   const [moveFolderTarget, setMoveFolderTarget] = useState<DocumentFolder | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const [dragging, setDragging] = useState(false)
+  const [conflict, setConflict] = useState<{
+    tree: ScannedTree
+    existing: DocumentFolder[]
+  } | null>(null)
+  const conflictResolverRef = useRef<((accepted: boolean) => void) | null>(null)
+  const folderInputRef = useRef<HTMLInputElement>(null)
+  const { uploading: uploadingFolder, start: startFolderUpload } = useFolderUpload()
 
   const uploaderName = profile?.responsavel || profile?.email || user?.email || ''
   const currentFolder =
@@ -118,6 +130,100 @@ export default function Documents() {
     const files = Array.from(event.target.files ?? [])
     event.target.value = ''
     void handleFiles(files)
+  }
+
+  /** Relatório final do upload em árvore (toast único com o resumo). */
+  const showFolderUploadReport = (report: FolderUploadReport) => {
+    const parts: string[] = []
+    if (report.reusedFolders.length > 0) {
+      parts.push(`pasta(s) reaproveitada(s): ${report.reusedFolders.join(', ')}`)
+    }
+    if (report.createdFolders.length > 0) {
+      parts.push(`pasta(s) criada(s): ${report.createdFolders.join(', ')}`)
+    }
+    const summary = parts.length > 0 ? ` (${parts.join('; ')})` : ''
+    if (report.sent > 0) {
+      toast.success(`${report.sent} arquivo(s) enviado(s)${summary}.`)
+    } else if (report.failed === 0 && report.ignored > 0) {
+      toast.info(`Nenhum arquivo enviado${summary}.`)
+    }
+    if (report.failed > 0) {
+      toast.warning(`${report.failed} arquivo(s) não puderam ser enviados.`)
+    }
+  }
+
+  /** Executa o upload em árvore: cria/reaproveita pastas e envia cada arquivo. */
+  const runFolderTree = async (tree: ScannedTree) => {
+    if (!user) return
+    try {
+      const report = await startFolderUpload(tree, {
+        destinationId: currentFolderId,
+        folders,
+        userId: user.id,
+        uploaderName,
+        onConflict: (pending) =>
+          new Promise<boolean>((resolve) => {
+            conflictResolverRef.current = resolve
+            setConflict(pending)
+          }),
+      })
+      if (report !== FOLDER_UPLOAD_CANCELLED) {
+        showFolderUploadReport(report as FolderUploadReport)
+      }
+      await reload()
+    } catch (error) {
+      console.error('Erro no envio de pasta:', error)
+      toast.error('Não foi possível enviar a pasta.')
+    } finally {
+      setConflict(null)
+      conflictResolverRef.current = null
+    }
+  }
+
+  const resolveFolderConflict = (accepted: boolean) => {
+    const resolver = conflictResolverRef.current
+    conflictResolverRef.current = null
+    setConflict(null)
+    resolver?.(accepted)
+  }
+
+  // Drag-and-drop de pastas (Windows Explorer) na área de documentos
+  const handleDragOver = (event: React.DragEvent) => {
+    if (currentFolderId == null || uploading || uploadingFolder) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+    setDragging(true)
+  }
+
+  const handleDragLeave = (event: React.DragEvent) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node)) return
+    setDragging(false)
+  }
+
+  const handleDrop = async (event: React.DragEvent) => {
+    if (currentFolderId == null || uploading || uploadingFolder) return
+    event.preventDefault()
+    setDragging(false)
+    const tree = await scanDroppedItems(event.dataTransfer.items)
+    if (tree == null) {
+      // Sem pasta entre os itens: fluxo comum de arquivos soltos
+      const plain = Array.from(event.dataTransfer.files ?? [])
+      if (plain.length > 0) void handleFiles(plain)
+      return
+    }
+    await runFolderTree(tree)
+  }
+
+  const onFolderInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(event.target.files ?? [])
+    event.target.value = ''
+    if (files.length === 0) return
+    const tree = scanDirectoryInput(files)
+    if (tree.files.length === 0) {
+      toast.info('A pasta escolhida não contém arquivos.')
+      return
+    }
+    void runFolderTree(tree)
   }
 
   const handleView = async (doc: DocumentFile) => {
@@ -348,7 +454,12 @@ export default function Documents() {
               )}
             </aside>
 
-            <section className="flex-1 min-w-0 bg-white p-4 rounded-md shadow-sm border space-y-4">
+            <section
+              className={`flex-1 min-w-0 bg-white p-4 rounded-md shadow-sm border space-y-4 ${dragging ? 'ring-2 ring-blue-500 ring-offset-2' : ''}`}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={(event) => void handleDrop(event)}
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold text-slate-800 truncate">
                   {term
@@ -367,10 +478,19 @@ export default function Documents() {
                     onChange={onFileInputChange}
                     aria-label="Selecionar arquivos para enviar"
                   />
+                  <input
+                    ref={folderInputRef}
+                    type="file"
+                    className="hidden"
+                    onChange={onFolderInputChange}
+                    {...({ webkitdirectory: '', directory: '' } as Record<string, string>)}
+                    multiple
+                    aria-label="Selecionar uma pasta inteira para enviar"
+                  />
                   <Button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={currentFolderId == null || uploading}
+                    disabled={currentFolderId == null || uploading || uploadingFolder}
                     title={
                       currentFolderId == null
                         ? 'Entre em uma pasta para enviar arquivos'
@@ -378,7 +498,21 @@ export default function Documents() {
                     }
                   >
                     <Upload className="w-4 h-4 mr-2" aria-hidden="true" />
-                    {uploading ? 'Enviando...' : 'Enviar arquivos'}
+                    {uploading || uploadingFolder ? 'Enviando...' : 'Enviar arquivos'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => folderInputRef.current?.click()}
+                    disabled={currentFolderId == null || uploading || uploadingFolder}
+                    title={
+                      currentFolderId == null
+                        ? 'Entre em uma pasta para enviar uma pasta inteira'
+                        : 'Envia a pasta escolhida com todas as subpastas e arquivos'
+                    }
+                  >
+                    <FolderUp className="w-4 h-4 mr-2" aria-hidden="true" />
+                    Enviar pasta
                   </Button>
                 </div>
               </div>
@@ -414,7 +548,8 @@ export default function Documents() {
               <p className="text-xs text-slate-500">
                 Formatos aceitos: PDF, Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint, texto e
                 imagens. PDFs e imagens abrem no navegador; Word e Excel são apenas para download.
-                Vídeos são bloqueados.
+                Vídeos são bloqueados. Arraste uma pasta do Windows Explorer ou use "Enviar pasta"
+                para enviar tudo com as subpastas.
               </p>
 
               {!loading && folders.length === 0 ? (
@@ -478,6 +613,13 @@ export default function Documents() {
           onSubmit={handleMoveFolder}
         />
       )}
+
+      <FolderConflictDialog
+        open={!!conflict}
+        tree={conflict?.tree ?? null}
+        existing={conflict?.existing ?? []}
+        onResolve={resolveFolderConflict}
+      />
 
       <DeleteConfirmDialog
         open={!!deleteTarget}
