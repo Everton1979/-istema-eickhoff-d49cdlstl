@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import { format } from 'date-fns'
 import { useAuth } from '@/hooks/use-auth'
 import { useFinanceStore } from '@/stores/financeStore'
+import { exportDocumentFiles } from '@/lib/documents'
 
 export function BackupDataButton() {
   const { user, profile } = useAuth()
@@ -100,6 +101,10 @@ export function BackupDataButton() {
       const appointments = await fetchAll('appointments', projectId)
       const metrics = await fetchAll('monthly_metrics', projectId)
       const settings = await fetchAll('user_settings', projectId)
+      const documentFolders = await fetchAll('document_folders', projectId)
+      const documentRows = await fetchAll('documents', projectId)
+      // Conteúdo dos arquivos (base64) junto aos dados financeiros
+      const documentFiles = await exportDocumentFiles(documentRows)
 
       const exportData = {
         profile,
@@ -107,6 +112,9 @@ export function BackupDataButton() {
         appointments,
         monthly_metrics: metrics,
         user_settings: settings,
+        document_folders: documentFolders,
+        documents: documentRows,
+        document_files: documentFiles,
         exported_at: new Date().toISOString(),
       }
 

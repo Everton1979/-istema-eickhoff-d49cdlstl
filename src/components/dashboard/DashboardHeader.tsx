@@ -9,7 +9,7 @@ import {
 } from '@/components/ui/select'
 import { BackupDataButton } from './BackupDataButton'
 import { Link } from 'react-router-dom'
-import { LayoutDashboard, BookOpen, Users, UserCircle, LogOut } from 'lucide-react'
+import { LayoutDashboard, BookOpen, Users, UserCircle, LogOut, FileText } from 'lucide-react'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 
 const MONTHS = [
@@ -121,6 +121,21 @@ export function DashboardHeader() {
               </Link>
             </TooltipTrigger>
             <TooltipContent>Perfil</TooltipContent>
+          </Tooltip>
+        )}
+
+        {!isDemo && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Link
+                to="/documentos"
+                aria-label="Documentos"
+                className="p-2 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md text-slate-600 dark:text-slate-400 transition-colors"
+              >
+                <FileText className="w-5 h-5" />
+              </Link>
+            </TooltipTrigger>
+            <TooltipContent>Documentos</TooltipContent>
           </Tooltip>
         )}
 

@@ -18,6 +18,7 @@ import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import Layout from './components/Layout'
 import Profile from './pages/Profile'
+import Documents from './pages/Documents'
 import BlockedAccess from './pages/BlockedAccess'
 import Demo from './pages/Demo'
 import TermsOfUse from './pages/TermsOfUse'
@@ -149,6 +150,7 @@ const App = () => (
                 <Route path="/transacoes" element={<Transactions />} />
                 <Route path="/glossario" element={<Glossary />} />
                 <Route path="/perfil" element={<Profile />} />
+                <Route path="/documentos" element={<Documents />} />
                 <Route path="/configuracoes" element={<Navigate to="/usuarios" replace />} />
                 <Route
                   path="/auditoria-dados"
