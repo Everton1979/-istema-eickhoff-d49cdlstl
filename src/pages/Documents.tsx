@@ -4,22 +4,27 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { toast } from 'sonner'
-import { Download, FileText, FolderPlus, Upload } from 'lucide-react'
+import { ChevronRight, FileText, Home, Upload } from 'lucide-react'
 import { useAuth } from '@/hooks/use-auth'
 import { useDocuments } from '@/hooks/use-documents'
-import { FolderList } from '@/components/documents/FolderList'
+import { FolderList, FolderListHeader } from '@/components/documents/FolderList'
 import { DocumentTable } from '@/components/documents/DocumentTable'
 import { NameDialog } from '@/components/documents/NameDialog'
 import { MoveDocumentDialog } from '@/components/documents/MoveDocumentDialog'
+import { MoveFolderDialog } from '@/components/documents/MoveFolderDialog'
 import { DeleteConfirmDialog } from '@/components/documents/DeleteConfirmDialog'
 import {
   DOCUMENT_ACCEPT,
+  countFolderContents,
   createFolder,
   deleteDocument,
   deleteFolder,
+  formatFolderPath,
   getDocumentBlob,
   getDocumentViewUrl,
+  getFolderSubtreeIds,
   moveDocument,
+  moveFolder,
   renameDocument,
   renameFolder,
   saveBlob,
@@ -32,7 +37,7 @@ import {
 } from '@/lib/documents'
 
 type NameTarget =
-  | { kind: 'create-folder' }
+  | { kind: 'create-folder'; parentId: string | null }
   | { kind: 'rename-folder'; folder: DocumentFolder }
   | { kind: 'rename-document'; doc: DocumentFile }
 
@@ -43,42 +48,48 @@ type DeleteTarget =
 export default function Documents() {
   const { user, profile } = useAuth()
   const { folders, documents, loading, reload } = useDocuments()
-  const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null)
+  // null = raiz; navegação entra nas subpastas
+  const [currentFolderId, setCurrentFolderId] = useState<string | null>(null)
   const [search, setSearch] = useState('')
   const [uploading, setUploading] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [nameTarget, setNameTarget] = useState<NameTarget | null>(null)
-  const [moveTarget, setMoveTarget] = useState<DocumentFile | null>(null)
+  const [moveDocTarget, setMoveDocTarget] = useState<DocumentFile | null>(null)
+  const [moveFolderTarget, setMoveFolderTarget] = useState<DocumentFolder | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const uploaderName = profile?.responsavel || profile?.email || user?.email || ''
-  const effectiveFolderId =
-    selectedFolderId && folders.some((f) => f.id === selectedFolderId)
-      ? selectedFolderId
-      : (folders[0]?.id ?? null)
-  const selectedFolder = folders.find((f) => f.id === effectiveFolderId) ?? null
+  const currentFolder =
+    currentFolderId != null ? (folders.find((f) => f.id === currentFolderId) ?? null) : null
 
   const folderNames = useMemo(
     () => Object.fromEntries(folders.map((f) => [f.id, f.name])),
     [folders],
   )
-  const counts = useMemo(() => {
-    const result: Record<string, number> = {}
-    for (const doc of documents) result[doc.folder_id] = (result[doc.folder_id] ?? 0) + 1
-    return result
-  }, [documents])
+  const folderPaths = useMemo(
+    () => Object.fromEntries(folders.map((f) => [f.id, formatFolderPath(folders, f.id)])),
+    [folders],
+  )
 
+  // Busca alcança os documentos de subpastas (qualquer nível abaixo da pasta atual).
+  // Sem busca, mostra só os arquivos da pasta em que se está.
   const term = search.trim().toLowerCase()
-  const visibleFolders = term ? folders.filter((f) => f.name.toLowerCase().includes(term)) : folders
-  // Com busca ativa, procura em todas as pastas; sem busca, mostra só a pasta selecionada
-  const visibleDocs = documents.filter((doc) => {
-    if (term) return doc.name.toLowerCase().includes(term)
-    return doc.folder_id === effectiveFolderId
-  })
+  const visibleDocs = useMemo(() => {
+    if (term) {
+      const searchableIds =
+        currentFolderId == null ? null : new Set(getFolderSubtreeIds(folders, currentFolderId))
+      return documents.filter(
+        (doc) =>
+          (!searchableIds || searchableIds.has(doc.folder_id)) &&
+          doc.name.toLowerCase().includes(term),
+      )
+    }
+    return documents.filter((doc) => doc.folder_id === currentFolderId)
+  }, [documents, folders, term, currentFolderId])
 
   const handleFiles = async (files: File[]) => {
-    if (!user || !effectiveFolderId || files.length === 0) return
+    if (!user || currentFolderId == null || files.length === 0) return
     const valid: File[] = []
     for (const file of files) {
       const error = validateDocumentFile(file)
@@ -91,7 +102,7 @@ export default function Documents() {
     let sent = 0
     for (const file of valid) {
       try {
-        await uploadDocument(file, effectiveFolderId, user.id, uploaderName)
+        await uploadDocument(file, currentFolderId, user.id, uploaderName)
         sent += 1
       } catch (error) {
         console.error('Erro ao enviar arquivo:', file.name, error)
@@ -139,8 +150,8 @@ export default function Documents() {
     if (!nameTarget || !user) return false
     try {
       if (nameTarget.kind === 'create-folder') {
-        await createFolder(user.id, name)
-        toast.success('Pasta criada.')
+        await createFolder(user.id, name, nameTarget.parentId)
+        toast.success(nameTarget.parentId ? 'Subpasta criada.' : 'Pasta criada.')
       } else if (nameTarget.kind === 'rename-folder') {
         await renameFolder(nameTarget.folder.id, name)
         toast.success('Pasta renomeada.')
@@ -160,10 +171,10 @@ export default function Documents() {
     }
   }
 
-  const handleMove = async (folderId: string): Promise<boolean> => {
-    if (!moveTarget) return false
+  const handleMoveDoc = async (folderId: string): Promise<boolean> => {
+    if (!moveDocTarget) return false
     try {
-      await moveDocument(moveTarget.id, folderId)
+      await moveDocument(moveDocTarget.id, folderId)
       toast.success('Arquivo movido.')
       await reload()
       return true
@@ -174,12 +185,32 @@ export default function Documents() {
     }
   }
 
+  const handleMoveFolder = async (targetParentId: string | null): Promise<string | null> => {
+    if (!moveFolderTarget) return 'Nenhuma pasta selecionada.'
+    try {
+      const errorMessage = await moveFolder(moveFolderTarget.id, targetParentId, folders)
+      if (errorMessage) return errorMessage
+      toast.success('Pasta movida.')
+      // Se a pasta em que se está saiu da subárvore movida, volta para o novo destino
+      const insideMovedSubtree =
+        currentFolderId != null &&
+        getFolderSubtreeIds(folders, moveFolderTarget.id).includes(currentFolderId)
+      await reload()
+      if (insideMovedSubtree) setCurrentFolderId(targetParentId)
+      return null
+    } catch (error) {
+      console.error('Erro ao mover pasta:', error)
+      return 'Não foi possível mover a pasta.'
+    }
+  }
+
   const handleDelete = async (): Promise<boolean> => {
     if (!deleteTarget) return false
     try {
       if (deleteTarget.kind === 'folder') {
+        if (deleteTarget.folder.id === currentFolderId) setCurrentFolderId(null)
         await deleteFolder(deleteTarget.folder.id)
-        toast.success('Pasta excluída.')
+        toast.success('Pasta excluída com todo o conteúdo.')
       } else {
         await deleteDocument(deleteTarget.doc)
         toast.success('Arquivo excluído.')
@@ -193,13 +224,29 @@ export default function Documents() {
     }
   }
 
+  const breadcrumb = useMemo(() => {
+    if (currentFolder == null) return []
+    const path: DocumentFolder[] = []
+    let current: DocumentFolder | undefined = currentFolder
+    let guard = 0
+    while (current && guard < 100) {
+      path.unshift(current)
+      current = current.parent_folder_id
+        ? folders.find((f) => f.id === current?.parent_folder_id)
+        : undefined
+      guard += 1
+    }
+    return path
+  }, [currentFolder, folders])
+
   const nameDialogProps = (() => {
     if (!nameTarget) return null
     if (nameTarget.kind === 'create-folder') {
+      const parentName = nameTarget.parentId ? folderNames[nameTarget.parentId] : null
       return {
-        title: 'Nova pasta',
-        label: 'Nome da pasta',
-        submitLabel: 'Criar pasta',
+        title: parentName ? `Nova subpasta em "${parentName}"` : 'Nova pasta',
+        label: parentName ? 'Nome da subpasta' : 'Nome da pasta',
+        submitLabel: parentName ? 'Criar subpasta' : 'Criar pasta',
         initialValue: '',
       }
     }
@@ -222,6 +269,25 @@ export default function Documents() {
     }
   })()
 
+  const deleteDescription = (() => {
+    if (!deleteTarget) return ''
+    if (deleteTarget.kind === 'document') {
+      return `O arquivo "${deleteTarget.doc.name}" será excluído. Esta ação não pode ser desfeita.`
+    }
+    const { subfolders, documents: docCount } = countFolderContents(
+      folders,
+      documents,
+      deleteTarget.folder.id,
+    )
+    const parts: string[] = []
+    if (subfolders > 0) parts.push(`${subfolders} subpasta(s)`)
+    if (docCount > 0) parts.push(`${docCount} documento(s)`)
+    const content = parts.length > 0 ? parts.join(' e ') : 'nenhum conteúdo'
+    return subfolders > 0 || docCount > 0
+      ? `A pasta "${deleteTarget.folder.name}" contém ${content}, que também será excluído. Esta ação não pode ser desfeita.`
+      : `A pasta "${deleteTarget.folder.name}" está vazia. Esta ação não pode ser desfeita.`
+  })()
+
   return (
     <div className="flex flex-col h-[calc(100vh-5rem)] bg-white rounded-md shadow-md border overflow-hidden animate-fade-in print:hidden">
       <DashboardHeader />
@@ -234,8 +300,8 @@ export default function Documents() {
             <div>
               <h1 className="text-xl font-bold text-slate-800">Documentos</h1>
               <p className="text-sm text-slate-500">
-                Organize contratos, notas fiscais e outros arquivos em pastas. Vídeos não são
-                aceitos.
+                Organize contratos, notas fiscais e outros arquivos em pastas e subpastas. Vídeos
+                não são aceitos.
               </p>
             </div>
           </div>
@@ -249,34 +315,34 @@ export default function Documents() {
                   type="search"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Nome de arquivo ou pasta"
+                  placeholder="Nome do arquivo (inclui subpastas)"
                   autoComplete="off"
                 />
               </div>
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-slate-700">Pastas</h2>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() => setNameTarget({ kind: 'create-folder' })}
-                >
-                  <FolderPlus className="w-4 h-4 mr-1" aria-hidden="true" />
-                  Nova pasta
-                </Button>
-              </div>
+              <FolderListHeader
+                currentParentId={currentFolderId}
+                folders={folders}
+                onBack={() => setCurrentFolderId(currentFolder?.parent_folder_id ?? null)}
+                onNewFolder={() =>
+                  setNameTarget({ kind: 'create-folder', parentId: currentFolderId })
+                }
+              />
               {loading ? (
                 <p className="text-sm text-slate-500">Carregando...</p>
               ) : (
                 <FolderList
-                  folders={visibleFolders}
-                  counts={counts}
-                  selectedId={effectiveFolderId}
-                  onSelect={(id) => {
-                    setSelectedFolderId(id)
+                  allFolders={folders}
+                  currentParentId={currentFolderId}
+                  busyId={null}
+                  onOpen={(id) => {
+                    setCurrentFolderId(id)
                     setSearch('')
                   }}
+                  onCreateSubfolder={(folder) =>
+                    setNameTarget({ kind: 'create-folder', parentId: folder.id })
+                  }
                   onRename={(folder) => setNameTarget({ kind: 'rename-folder', folder })}
+                  onMove={(folder) => setMoveFolderTarget(folder)}
                   onDelete={(folder) => setDeleteTarget({ kind: 'folder', folder })}
                 />
               )}
@@ -287,7 +353,9 @@ export default function Documents() {
                 <h2 className="text-lg font-semibold text-slate-800 truncate">
                   {term
                     ? `Resultados para "${search.trim()}"`
-                    : (selectedFolder?.name ?? 'Nenhuma pasta')}
+                    : currentFolder
+                      ? formatFolderPath(folders, currentFolder.id)
+                      : 'Todas as pastas'}
                 </h2>
                 <div className="flex flex-wrap items-center gap-2">
                   <input
@@ -302,13 +370,46 @@ export default function Documents() {
                   <Button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    disabled={!effectiveFolderId || uploading}
+                    disabled={currentFolderId == null || uploading}
+                    title={
+                      currentFolderId == null
+                        ? 'Entre em uma pasta para enviar arquivos'
+                        : undefined
+                    }
                   >
                     <Upload className="w-4 h-4 mr-2" aria-hidden="true" />
                     {uploading ? 'Enviando...' : 'Enviar arquivos'}
                   </Button>
                 </div>
               </div>
+
+              {/* Caminho tipo "Contratos › 2026" com navegação por clique e botão voltar */}
+              {!term && (
+                <nav aria-label="Caminho de pastas" className="flex items-center gap-1 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setCurrentFolderId(null)}
+                    disabled={currentFolderId == null}
+                    className={`flex items-center gap-1 px-2 py-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${currentFolderId == null ? 'font-semibold text-slate-800' : 'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                  >
+                    <Home className="w-4 h-4" aria-hidden="true" />
+                    Início
+                  </button>
+                  {breadcrumb.map((folder) => (
+                    <span key={folder.id} className="flex items-center gap-1">
+                      <ChevronRight className="w-4 h-4 text-slate-400" aria-hidden="true" />
+                      <button
+                        type="button"
+                        onClick={() => setCurrentFolderId(folder.id)}
+                        disabled={folder.id === currentFolderId}
+                        className={`px-2 py-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${folder.id === currentFolderId ? 'font-semibold text-slate-800' : 'text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+                      >
+                        {folder.name}
+                      </button>
+                    </span>
+                  ))}
+                </nav>
+              )}
 
               <p className="text-xs text-slate-500">
                 Formatos aceitos: PDF, Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint, texto e
@@ -323,13 +424,13 @@ export default function Documents() {
               ) : (
                 <DocumentTable
                   documents={visibleDocs}
-                  folderNames={folderNames}
+                  folderPaths={folderPaths}
                   showFolder={!!term}
                   busyId={busyId}
                   onView={handleView}
                   onDownload={handleDownload}
                   onRename={(doc) => setNameTarget({ kind: 'rename-document', doc })}
-                  onMove={(doc) => setMoveTarget(doc)}
+                  onMove={(doc) => setMoveDocTarget(doc)}
                   onDelete={(doc) => setDeleteTarget({ kind: 'document', doc })}
                 />
               )}
@@ -353,16 +454,28 @@ export default function Documents() {
         />
       )}
 
-      {moveTarget && (
+      {moveDocTarget && (
         <MoveDocumentDialog
-          open={!!moveTarget}
+          open={!!moveDocTarget}
           onOpenChange={(open) => {
-            if (!open) setMoveTarget(null)
+            if (!open) setMoveDocTarget(null)
           }}
-          fileName={moveTarget.name}
+          fileName={moveDocTarget.name}
           folders={folders}
-          currentFolderId={moveTarget.folder_id}
-          onSubmit={handleMove}
+          currentFolderId={moveDocTarget.folder_id}
+          onSubmit={handleMoveDoc}
+        />
+      )}
+
+      {moveFolderTarget && (
+        <MoveFolderDialog
+          open={!!moveFolderTarget}
+          onOpenChange={(open) => {
+            if (!open) setMoveFolderTarget(null)
+          }}
+          folder={moveFolderTarget}
+          folders={folders}
+          onSubmit={handleMoveFolder}
         />
       )}
 
@@ -372,11 +485,7 @@ export default function Documents() {
           if (!open) setDeleteTarget(null)
         }}
         title={deleteTarget?.kind === 'folder' ? 'Excluir pasta?' : 'Excluir arquivo?'}
-        description={
-          deleteTarget?.kind === 'folder'
-            ? `A pasta "${deleteTarget.folder.name}" e todos os arquivos dentro dela serão excluídos. Esta ação não pode ser desfeita.`
-            : `O arquivo "${deleteTarget?.kind === 'document' ? deleteTarget.doc.name : ''}" será excluído. Esta ação não pode ser desfeita.`
-        }
+        description={deleteDescription}
         onConfirm={handleDelete}
       />
     </div>

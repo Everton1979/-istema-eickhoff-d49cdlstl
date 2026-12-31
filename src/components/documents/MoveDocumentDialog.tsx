@@ -22,10 +22,41 @@ interface MoveDocumentDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   fileName: string
+  /** Todas as pastas do usuário, já com parent_folder_id (árvore). */
   folders: DocumentFolder[]
   currentFolderId: string
   /** Retorna true para fechar o diálogo; false mantém aberto. */
   onSubmit: (folderId: string) => Promise<boolean>
+}
+
+interface FolderOption {
+  id: string
+  label: string
+}
+
+/** Ordena a árvore (mãe antes das filhas) gerando rótulos indentados. */
+function buildFolderOptions(folders: DocumentFolder[]): FolderOption[] {
+  const childrenByParent = new Map<string | null, DocumentFolder[]>()
+  for (const folder of folders) {
+    const parent = folder.parent_folder_id ?? null
+    const list = childrenByParent.get(parent)
+    if (list) list.push(folder)
+    else childrenByParent.set(parent, [folder])
+  }
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'))
+  }
+
+  const result: FolderOption[] = []
+  const visit = (parent: string | null, prefix: string) => {
+    for (const folder of childrenByParent.get(parent) ?? []) {
+      const label = prefix ? `${prefix}${folder.name}` : folder.name
+      result.push({ id: folder.id, label })
+      visit(folder.id, `${label} / `)
+    }
+  }
+  visit(null, '')
+  return result
 }
 
 export function MoveDocumentDialog({
@@ -44,8 +75,11 @@ export function MoveDocumentDialog({
     if (open) setTarget(currentFolderId)
   }, [open, currentFolderId])
 
+  const options = buildFolderOptions(folders)
+  const knownTarget = options.some((o) => o.id === target)
+
   const handleMove = async () => {
-    if (saving || target === currentFolderId) return
+    if (saving || target === currentFolderId || !knownTarget) return
     setSaving(true)
     const ok = await onSubmit(target)
     setSaving(false)
@@ -66,9 +100,9 @@ export function MoveDocumentDialog({
               <SelectValue placeholder="Escolha uma pasta" />
             </SelectTrigger>
             <SelectContent>
-              {folders.map((folder) => (
-                <SelectItem key={folder.id} value={folder.id}>
-                  {folder.name}
+              {options.map((option) => (
+                <SelectItem key={option.id} value={option.id}>
+                  {option.label}
                 </SelectItem>
               ))}
             </SelectContent>

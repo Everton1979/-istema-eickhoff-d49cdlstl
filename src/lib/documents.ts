@@ -12,6 +12,7 @@ export interface DocumentFolder {
   user_id: string
   project_id: string | null
   name: string
+  parent_folder_id: string | null
   created_at: string
 }
 
@@ -133,8 +134,14 @@ export async function fetchDocuments(): Promise<DocumentFile[]> {
   return (data ?? []) as DocumentFile[]
 }
 
-export async function createFolder(userId: string, name: string): Promise<void> {
-  const { error } = await db.from('document_folders').insert({ user_id: userId, name })
+export async function createFolder(
+  userId: string,
+  name: string,
+  parentId: string | null = null,
+): Promise<void> {
+  const { error } = await db
+    .from('document_folders')
+    .insert({ user_id: userId, name, parent_folder_id: parentId })
   if (error) throw error
 }
 
@@ -143,18 +150,86 @@ export async function renameFolder(id: string, name: string): Promise<void> {
   if (error) throw error
 }
 
-/** Remove os arquivos da pasta no Storage antes da pasta (os registros caem em cascata). */
+/** Ids de todas as subpastas (qualquer nível) abaixo da pasta informada, ela incluída. */
+export function getFolderSubtreeIds(folders: DocumentFolder[], rootId: string): string[] {
+  const childrenByParent = new Map<string, string[]>()
+  for (const folder of folders) {
+    const parent = folder.parent_folder_id
+    if (!parent) continue
+    const list = childrenByParent.get(parent)
+    if (list) list.push(folder.id)
+    else childrenByParent.set(parent, [folder.id])
+  }
+  const result: string[] = []
+  const stack = [rootId]
+  while (stack.length > 0) {
+    const current = stack.pop() as string
+    result.push(current)
+    for (const child of childrenByParent.get(current) ?? []) stack.push(child)
+  }
+  return result
+}
+
+/** Cadeia de ancestrais da pasta, da raiz até ela (para o breadcrumb). */
+export function getFolderPath(folders: DocumentFolder[], folderId: string): DocumentFolder[] {
+  const byId = new Map(folders.map((f) => [f.id, f]))
+  const path: DocumentFolder[] = []
+  let current = byId.get(folderId)
+  let guard = 0
+  while (current && guard < 100) {
+    path.unshift(current)
+    current = current.parent_folder_id ? byId.get(current.parent_folder_id) : undefined
+    guard += 1
+  }
+  return path
+}
+
+/** Caminho legível tipo "Contratos › 2026". */
+export function formatFolderPath(folders: DocumentFolder[], folderId: string): string {
+  return getFolderPath(folders, folderId)
+    .map((f) => f.name)
+    .join(' › ')
+}
+
+export interface FolderContentCount {
+  subfolders: number
+  documents: number
+}
+
+/** Quantidade de subpastas (qualquer nível) e documentos dentro da pasta. */
+export function countFolderContents(
+  folders: DocumentFolder[],
+  docs: DocumentFile[],
+  folderId: string,
+): FolderContentCount {
+  const ids = new Set(getFolderSubtreeIds(folders, folderId))
+  ids.delete(folderId)
+  return {
+    subfolders: ids.size,
+    documents: docs.filter((d) => ids.has(d.folder_id)).length,
+  }
+}
+
+/**
+ * Exclui a pasta e tudo dentro dela (subpastas e documentos, em qualquer nível),
+ * removendo os arquivos do Storage antes dos registros (que caem em cascata no banco).
+ */
 export async function deleteFolder(id: string): Promise<void> {
+  const { data: folders, error: foldersError } = await db.from('document_folders').select('id')
+  if (foldersError) throw foldersError
+  const subtreeIds = getFolderSubtreeIds((folders ?? []) as DocumentFolder[], id)
+
   const { data, error: listError } = await db
     .from('documents')
     .select('storage_path')
-    .eq('folder_id', id)
+    .in('folder_id', subtreeIds)
   if (listError) throw listError
   const paths = ((data ?? []) as { storage_path: string }[]).map((d) => d.storage_path)
   if (paths.length > 0) {
     const { error: removeError } = await supabase.storage.from(DOCUMENTS_BUCKET).remove(paths)
     if (removeError) throw removeError
   }
+  // ON DELETE CASCADE leva as subpastas e os documentos junto
   const { error } = await db.from('document_folders').delete().eq('id', id)
   if (error) throw error
 }
@@ -167,6 +242,29 @@ export async function renameDocument(id: string, name: string): Promise<void> {
 export async function moveDocument(id: string, folderId: string): Promise<void> {
   const { error } = await db.from('documents').update({ folder_id: folderId }).eq('id', id)
   if (error) throw error
+}
+
+/**
+ * Move uma subpasta para outra pasta, impedindo ciclo (a própria pasta ou
+ * uma descendente como destino). Retorna mensagem de erro ou null.
+ */
+export async function moveFolder(
+  id: string,
+  targetParentId: string | null,
+  folders: DocumentFolder[],
+): Promise<string | null> {
+  if (id === targetParentId) {
+    return 'A pasta não pode ser movida para dentro dela mesma.'
+  }
+  if (targetParentId && getFolderSubtreeIds(folders, id).includes(targetParentId)) {
+    return 'A pasta não pode ser movida para dentro de uma de suas subpastas.'
+  }
+  const { error } = await db
+    .from('document_folders')
+    .update({ parent_folder_id: targetParentId })
+    .eq('id', id)
+  if (error) return error.message
+  return null
 }
 
 export async function uploadDocument(

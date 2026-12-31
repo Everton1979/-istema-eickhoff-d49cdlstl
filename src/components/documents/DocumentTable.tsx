@@ -12,12 +12,14 @@ import {
   canViewInBrowser,
   formatDocumentDate,
   formatFileSize,
+  formatFolderPath,
   type DocumentFile,
 } from '@/lib/documents'
 
 interface DocumentTableProps {
   documents: DocumentFile[]
-  folderNames: Record<string, string>
+  /** Caminho completo de cada pasta (tipo "Contratos › 2026"), para a coluna Pasta. */
+  folderPaths: Record<string, string>
   showFolder: boolean
   busyId: string | null
   onView: (doc: DocumentFile) => void
@@ -29,7 +31,7 @@ interface DocumentTableProps {
 
 export function DocumentTable({
   documents,
-  folderNames,
+  folderPaths,
   showFolder,
   busyId,
   onView,
@@ -72,7 +74,7 @@ export function DocumentTable({
                 </TableCell>
                 {showFolder && (
                   <TableCell className="text-sm text-slate-600">
-                    {folderNames[doc.folder_id] ?? '—'}
+                    {folderPaths[doc.folder_id] ?? '—'}
                   </TableCell>
                 )}
                 <TableCell className="text-sm whitespace-nowrap">
