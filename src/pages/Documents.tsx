@@ -461,7 +461,7 @@ export default function Documents() {
               onDrop={(event) => void handleDrop(event)}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-semibold text-slate-800 truncate">
+                <h2 className="text-lg font-semibold text-slate-800 break-words min-w-0">
                   {term
                     ? `Resultados para "${search.trim()}"`
                     : currentFolder

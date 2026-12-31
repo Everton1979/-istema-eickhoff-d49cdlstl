@@ -63,11 +63,8 @@ export function DocumentTable({
             const busy = busyId === doc.id
             return (
               <TableRow key={doc.id}>
-                <TableCell className="max-w-[260px]">
-                  <span
-                    className="block truncate font-medium text-slate-800 dark:text-slate-200"
-                    title={doc.name}
-                  >
+                <TableCell>
+                  <span className="block break-words font-medium text-slate-800 dark:text-slate-200">
                     {doc.name}
                   </span>
                   {!viewable && <span className="text-xs text-slate-500">Somente download</span>}

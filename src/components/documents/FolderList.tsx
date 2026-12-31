@@ -60,8 +60,8 @@ export function FolderList({
               disabled={busy}
               className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left text-sm rounded-md text-slate-700 dark:text-slate-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             >
-              <Folder className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="truncate font-medium">{folder.name}</span>
+              <Folder className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span className="break-words font-medium leading-snug">{folder.name}</span>
             </button>
             <Button
               type="button"
